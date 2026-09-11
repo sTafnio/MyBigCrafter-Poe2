@@ -1,0 +1,41 @@
+{
+  "Name": "Chaos Prefix Template",
+  "ItemClass": "",
+  "Subtype": "",
+  "BasePaths": [],
+  "Filter": {
+    "Kind": "Group",
+    "Op": "All",
+    "Children": [
+      { "Kind": "Field", "Negate": true, "Field": "Rarity", "Value": "Unique" },
+      { "Kind": "Field", "Field": "Identified" }
+    ]
+  },
+  "ModSets": [
+    { "Name": "Wanted Prefixes", "Mods": [] }
+  ],
+  "Graph": {
+    "NextId": 20,
+    "Nodes": [
+      { "Id": 1, "Type": "Start", "X": 5.0, "Y": 6.0, "Next": 8 },
+      { "Id": 8, "Type": "Check", "X": 150.0, "Y": 6.0,
+        "Check": { "Kind": "Group", "Op": "All", "Children": [ { "Kind": "Field", "Field": "Rarity", "Value": "Rare" } ] },
+        "OnTrue": 3, "OnFalse": 10 },
+      { "Id": 10, "Type": "Check", "X": 150.0, "Y": 140.0,
+        "Check": { "Kind": "Group", "Op": "All", "Children": [ { "Kind": "Field", "Field": "Rarity", "Value": "Normal" } ] },
+        "OnTrue": 13, "OnFalse": 14 },
+      { "Id": 13, "Type": "Apply", "X": 350.0, "Y": 140.0, "Methods": [ "Orb of Transmutation" ], "Next": 15 },
+      { "Id": 15, "Type": "Apply", "X": 560.0, "Y": 140.0, "Methods": [ "Orb of Augmentation" ], "Next": 14 },
+      { "Id": 14, "Type": "Apply", "X": 350.0, "Y": 250.0, "Methods": [ "Regal Orb" ], "Next": 3 },
+      { "Id": 3, "Type": "Check", "X": 560.0, "Y": 6.0,
+        "Check": { "Kind": "Group", "Op": "All", "Children": [ { "Kind": "Set", "Set": "Wanted Prefixes", "SetScope": "Mods" } ] },
+        "OnTrue": 2, "OnFalse": 7 },
+      { "Id": 7, "Type": "Check", "X": 800.0, "Y": 110.0,
+        "Check": { "Kind": "Group", "Op": "All", "Children": [ { "Kind": "Field", "Field": "OpenPrefix" } ] },
+        "OnTrue": 5, "OnFalse": 4 },
+      { "Id": 5, "Type": "Apply", "X": 1030.0, "Y": 110.0, "Methods": [ "Exalted Orb" ], "Next": 3 },
+      { "Id": 4, "Type": "Apply", "X": 1030.0, "Y": 210.0, "Methods": [ "Chaos Orb" ], "UseShift": true, "Next": 3 },
+      { "Id": 2, "Type": "Finish", "X": 900.0, "Y": 6.0 }
+    ]
+  }
+}
