@@ -29,8 +29,10 @@ public static class ItemMatcher
         if (plan.BasePaths is { Count: > 0 } && !plan.BasePaths.Contains(item.Path))
             return false;
 
-        // Variant bases roll one granted skill at creation; the plan may pin which ones it accepts.
-        if (plan.GrantedSkills is { Count: > 0 } && !GrantedSkills.HasAny(item, plan.GrantedSkills))
+        // Variant bases roll one granted skill at creation; the plan may pin which ones THIS base accepts.
+        // The pin is per base, so a skill choice made for an amulet can never reject a jewel.
+        var skills = plan.SkillsFor(item.Path);
+        if (skills.Count > 0 && !GrantedSkills.HasAny(item, skills))
             return false;
 
         return true;

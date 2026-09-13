@@ -9,7 +9,8 @@ using PoeModDataLib.Api;
 
 namespace MyBigCrafter.UI;
 
-/// <summary>Item selection: aligned Category / Class / Subtype / Add base, then Bases / Advanced.</summary>
+/// <summary>Item selection: the Bases list (with each base's skill choice, where it has one) and the Add-bases
+/// window (Category / Class / Subtype, then the bases to toggle), then the Advanced filter.</summary>
 public static class ItemSelectionEditor
 {
     private const float LabelW = 115f;
@@ -20,6 +21,10 @@ public static class ItemSelectionEditor
     {
         var cats = BaseTaxonomy.Categories;
         if (cats.Count == 0) { ImGui.TextDisabled("Loading bases..."); return; }
+
+        // Skill picks live per base and only for bases that can roll several - keep them in step with the base
+        // list every frame (cheap when nothing changed), so a removed base takes its skill choice with it.
+        plan.Normalize();
 
         var hasClass = !string.IsNullOrEmpty(plan.ItemClass) && BaseTaxonomy.HasClass(plan.ItemClass);
 
@@ -42,14 +47,12 @@ public static class ItemSelectionEditor
                 foreach (var path in plan.BasePaths)
                 {
                     var b = BaseTaxonomy.FindBase(path);
-                    if (RemovableRow(b?.Name ?? path, $"rm_{path}")) removePath = path;
+                    if (RemovableRow(b?.Name ?? path, SkillSummary(plan, path), $"rm_{path}")) removePath = path;
                 }
                 if (removePath != null) plan.BasePaths.Remove(removePath);
             }
         }
         if (ImGui.Button("Add##addbase")) _addOpen = true;
-
-        if (hasClass) DrawGrantedSkills(plan);
 
         // Advanced (which of those bases to actually craft) - same condition tree as Check nodes.
         ImGui.Spacing();
@@ -62,52 +65,26 @@ public static class ItemSelectionEditor
         DrawAddWindow(plan);
     }
 
-    /// <summary>Variant bases (Absent / Portent / Lament Amulets) roll one of several granted skills when they
-    /// drop. When the selection contains such a base, offer the union of their skills as checkboxes; the plan
-    /// keeps the accepted gem paths (empty = any). Shown only while the library can answer, and never prunes a
-    /// saved list on its own.</summary>
-    private static void DrawGrantedSkills(CraftPlan plan)
+    /// <summary>"3 of 37 skills" / "any of 37 skills" for a variant base; null for bases with no skill choice.</summary>
+    private static string SkillSummary(CraftPlan plan, string basePath)
     {
-        var scope = plan.BasePaths.Count > 0
-            ? (IReadOnlyList<string>)plan.BasePaths
-            : ScopeBases(plan.ItemClass, plan).Select(b => b.Path).ToList();
-        var options = GrantedSkills.OptionsFor(scope, variantOnly: true);
-        if (options.Count == 0) return;
-
-        ImGui.Spacing();
-        ImGui.SeparatorText("Granted skill");
-        if (plan.GrantedSkills.Count == 0)
-        {
-            ImGui.TextDisabled("Any - the base rolls one of these when it drops; it cannot be rerolled.");
-        }
-        else
-        {
-            ImGui.TextDisabled($"{plan.GrantedSkills.Count} of {options.Count} accepted");
-            ImGui.SameLine();
-            if (ImGui.SmallButton("Any##gs_any")) plan.GrantedSkills.Clear();
-        }
-
-        // Lament lists 37 skills - keep the list scrollable rather than pushing the Advanced section away.
-        var rows = Math.Min(options.Count, 8);
-        var height = rows * ImGui.GetFrameHeightWithSpacing() + ImGui.GetStyle().WindowPadding.Y * 2;
-        if (ImGui.BeginChild("##gslist", new Vector2(0, height), ImGuiChildFlags.Border))
-        {
-            foreach (var o in options)
-            {
-                var on = plan.GrantedSkills.Any(p => string.Equals(p, o.GemPath, StringComparison.OrdinalIgnoreCase));
-                if (!ImGui.Checkbox($"{o.Name}##gs_{o.GemPath}", ref on)) continue;
-                if (on) plan.GrantedSkills.Add(o.GemPath);
-                else plan.GrantedSkills.RemoveAll(p => string.Equals(p, o.GemPath, StringComparison.OrdinalIgnoreCase));
-            }
-        }
-        ImGui.EndChild();
+        var options = PoeModData.Instance.GrantedSkillOptions(basePath);
+        if (options.Count < 2) return null;
+        var picked = plan.SkillsFor(basePath).Count;
+        return picked == 0 ? $"any of {options.Count} skills" : $"{picked} of {options.Count} skills";
     }
 
-    /// <summary>A bulleted list row with its remove "x" right-aligned to the content edge (same column as the
-    /// condition/mod-set rows), so long names never run underneath the button. True = remove clicked.</summary>
-    private static bool RemovableRow(string name, string id)
+    /// <summary>A bulleted list row (name, optional muted note) with its remove "x" right-aligned to the content
+    /// edge (same column as the condition/mod-set rows), so long names never run underneath the button.
+    /// True = remove clicked.</summary>
+    private static bool RemovableRow(string name, string note, string id)
     {
         UiText.Bullet(name);
+        if (note != null)
+        {
+            ImGui.SameLine();
+            ImGui.TextDisabled($"({note})");
+        }
         var bw = ImGui.GetFrameHeight();
         var xPos = ImGui.GetContentRegionMax().X - bw;
         ImGui.SameLine();
@@ -133,9 +110,7 @@ public static class ItemSelectionEditor
         {
             _category = cats[ci];
             if (BaseTaxonomy.HasClass(plan.ItemClass) && BaseTaxonomy.CategoryOfClass(plan.ItemClass) != _category)
-            {
-                plan.ItemClass = ""; plan.Subtype = ""; plan.BasePaths.Clear();
-            }
+                ResetSelection(plan);
         }
 
         // Item class
@@ -145,7 +120,8 @@ public static class ItemSelectionEditor
         ImGui.SetNextItemWidth(ComboW);
         if (ImGui.Combo("##cls", ref cls, classes, classes.Length) && cls >= 0)
         {
-            plan.ItemClass = classes[cls]; plan.Subtype = ""; plan.BasePaths.Clear();
+            ResetSelection(plan);
+            plan.ItemClass = classes[cls];
         }
 
         // Subtype (only for classes that have any: armour attributes)
@@ -161,12 +137,23 @@ public static class ItemSelectionEditor
             {
                 plan.Subtype = subTags[si];
                 plan.BasePaths.Clear();
+                plan.BaseSkills.Clear();
             }
         }
         else if (!string.IsNullOrEmpty(plan.Subtype))
         {
             plan.Subtype = "";
         }
+    }
+
+    // A class/category change invalidates everything chosen below it - bases AND the skill picks that belong
+    // to those bases (the old flat list survived this, which is how an amulet's skill filter ended up on jewels).
+    private static void ResetSelection(CraftPlan plan)
+    {
+        plan.ItemClass = "";
+        plan.Subtype = "";
+        plan.BasePaths.Clear();
+        plan.BaseSkills.Clear();
     }
 
     /// <summary>The bases of the selected class, narrowed to the chosen subtype (an armour attribute tag).</summary>
@@ -181,12 +168,15 @@ public static class ItemSelectionEditor
     private static bool _addOpen;
     private static string _addSearch = "";
 
-    /// <summary>The base picker window opened by the Bases "Add" button.</summary>
+    /// <summary>The base picker window opened by the Bases "Add" button. Every base of the scope is listed;
+    /// selected ones are highlighted and click to toggle. A selected base that rolls one of several granted
+    /// skills (Absent / Portent / Lament Amulets) unfolds its skill choice right underneath - the choice only
+    /// exists where there is one to make, so fixed-skill bases (wands, staves) show nothing extra.</summary>
     private static void DrawAddWindow(CraftPlan plan)
     {
         if (!_addOpen) return;
 
-        ImGui.SetNextWindowSize(new Vector2(380, 470), ImGuiCond.FirstUseEver);
+        ImGui.SetNextWindowSize(new Vector2(400, 500), ImGuiCond.FirstUseEver);
         var open = true;
         // NoDocking: avoid the docking resize-loop that flickers white and freezes these tool windows.
         if (ImGui.Begin("Add bases##addbases", ref open, ImGuiWindowFlags.NoDocking))
@@ -196,7 +186,7 @@ public static class ItemSelectionEditor
 
             ImGui.Spacing();
             ImGui.SetNextItemWidth(-1);
-            ImGui.InputText("##bsearch", ref _addSearch, 64);
+            ImGui.InputTextWithHint("##bsearch", "Search bases... (click a base to add or remove it)", ref _addSearch, 64);
             var q = _addSearch.Trim();
 
             if (ImGui.BeginChild("##blist", new Vector2(0, 0), ImGuiChildFlags.Border))
@@ -209,9 +199,15 @@ public static class ItemSelectionEditor
                 {
                     foreach (var b in ScopeBases(plan.ItemClass, plan))
                     {
-                        if (plan.BasePaths.Contains(b.Path)) continue;
                         if (q.Length > 0 && !b.Name.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
-                        if (ImGui.Selectable($"{b.Name}##{b.Path}")) plan.BasePaths.Add(b.Path);
+                        var selected = plan.BasePaths.Contains(b.Path);
+                        if (ImGui.Selectable($"{b.Name}##{b.Path}", selected))
+                        {
+                            if (selected) plan.BasePaths.Remove(b.Path);
+                            else plan.BasePaths.Add(b.Path);
+                            selected = !selected;
+                        }
+                        if (selected) DrawSkillChoice(plan, b.Path);
                     }
                 }
             }
@@ -220,6 +216,43 @@ public static class ItemSelectionEditor
         ImGui.End();
 
         if (!open) _addOpen = false;
+    }
+
+    /// <summary>The skill checkboxes for one selected variant base (nothing for any other base). The plan keeps
+    /// the accepted gem paths under that base; none = any skill. Lament lists 37 skills, so the list scrolls.</summary>
+    private static void DrawSkillChoice(CraftPlan plan, string basePath)
+    {
+        var options = PoeModData.Instance.GrantedSkillOptions(basePath);
+        if (options.Count < 2) return;
+
+        ImGui.PushID(basePath);
+        ImGui.Indent();
+
+        var picked = plan.SkillsFor(basePath).Count;
+        if (picked == 0)
+            ImGui.TextDisabled("Any skill - the base rolls one of these when it drops; it cannot be rerolled.");
+        else
+        {
+            ImGui.TextDisabled($"{picked} of {options.Count} skills accepted");
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Any##gs_any")) plan.ClearSkills(basePath);
+        }
+
+        var rows = Math.Min(options.Count, 8);
+        var height = rows * ImGui.GetFrameHeightWithSpacing() + ImGui.GetStyle().WindowPadding.Y * 2;
+        if (ImGui.BeginChild("##gslist", new Vector2(0, height), ImGuiChildFlags.Border))
+        {
+            foreach (var o in options)
+            {
+                var on = plan.AcceptsSkill(basePath, o.GemPath);
+                if (ImGui.Checkbox($"{o.Name}##gs_{o.GemPath}", ref on))
+                    plan.SetSkill(basePath, o.GemPath, on);
+            }
+        }
+        ImGui.EndChild();
+
+        ImGui.Unindent();
+        ImGui.PopID();
     }
 
     private static void Label(string text)

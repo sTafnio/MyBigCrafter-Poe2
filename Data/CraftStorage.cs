@@ -131,9 +131,10 @@ public sealed class CraftStorage
         try
         {
             var file = Path.Combine(_folder, Sanitize(name) + ".json");
-            return File.Exists(file)
-                ? JsonConvert.DeserializeObject<CraftPlan>(File.ReadAllText(file), JsonSettings)
-                : null;
+            if (!File.Exists(file)) return null;
+            var plan = JsonConvert.DeserializeObject<CraftPlan>(File.ReadAllText(file), JsonSettings);
+            plan?.Normalize();   // migrate pre-per-base skill lists, drop stale skill picks
+            return plan;
         }
         catch { return null; }
     }
@@ -200,6 +201,7 @@ public sealed class CraftStorage
         {
             var plan = JsonConvert.DeserializeObject<CraftPlan>(json, JsonSettings);
             if (plan == null) { error = "the share string contained no craft"; return null; }
+            plan.Normalize();   // same reconciliation as Load - shared/duplicated crafts carry no stale skill picks
             return plan;
         }
         catch (Exception e) { error = "craft JSON didn't parse (" + e.Message + ")"; return null; }
