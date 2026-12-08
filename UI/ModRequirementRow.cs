@@ -3,15 +3,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Text;
-using ImGuiNET;
 using MyBigCrafter.Model;
 
 namespace MyBigCrafter.UI;
 
 /// <summary>
 /// The shared "one mod requirement" row: a colored label that opens the <see cref="ModAffixPicker"/>, a tier
-/// badge, and the min-roll popup. Used by the condition editor's Mod leaves and by the Mod Sets tab, so
-/// requirements render (and edit) identically everywhere.
+/// badge, an optional fractured toggle, and the min-roll popup. Used by the condition editor's Mod leaves and
+/// by the Mod Sets tab, so requirements render (and edit) identically everywhere.
 /// </summary>
 public static class ModRequirementRow
 {
@@ -32,10 +31,11 @@ public static class ModRequirementRow
     /// <summary>
     /// Draws the row at the current cursor. The label cell is <paramref name="labelW"/> wide so the trailing
     /// tier/min-roll columns line up across stacked rows. Returns a replacement requirement when the user picks
-    /// a different mod (the caller stores it; the pick keeps <paramref name="req"/>'s category so implicit
-    /// leaves stay in their pool), or null when nothing changed.
+    /// a different mod (the caller stores it; the pick keeps <paramref name="req"/>'s category so implicit/
+    /// fractured leaves stay in their pool), or null when nothing changed.
     /// </summary>
-    public static ModRequirement Draw(string pickId, ModRequirement req, in Ctx ctx, float labelW)
+    public static ModRequirement Draw(string pickId, ModRequirement req, in Ctx ctx, float labelW,
+        bool allowFractured = false)
     {
         var hasMod = !string.IsNullOrEmpty(req.Group);
         var label = hasMod ? req.Label : "(click to pick a mod)";
@@ -59,18 +59,30 @@ public static class ModRequirementRow
             ImGui.TextDisabled($"T{req.Tier}+");
         }
 
+        // Fractured choice is only for explicit affixes in item selection (checks match every explicit mod).
+        var showFractured = hasMod && allowFractured && req.Category is ModCategory.Explicit or ModCategory.Fractured;
+        if (showFractured)
+        {
+            ImGui.SameLine();
+            var frac = req.Category == ModCategory.Fractured;
+            if (ImGui.Checkbox("fractured", ref frac))
+                req.Category = frac ? ModCategory.Fractured : ModCategory.Explicit;
+            if (ImGui.IsItemHovered()) UiText.Tooltip("Only match this mod when it is fractured on the item.");
+        }
+
         // Optional minimum rolled value(s): a summary button that opens a per-value slider popup. Sits in a
-        // fixed column (after the tier slot) so it aligns too.
+        // fixed column (after the tier slot) so it aligns too - unless fractured pushed the row wider.
         if (hasMod)
         {
-            ImGui.SameLine(modX + labelW + ColGap + TierColW);
+            if (showFractured) ImGui.SameLine();
+            else ImGui.SameLine(modX + labelW + ColGap + TierColW);
             DrawMinRolls(req, ctx, pickId);
         }
 
         var picked = ModAffixPicker.Draw(pickId, ctx.BasePaths, ctx.Domain, ctx.ItemClass, mode);
         if (picked == null) return null;
 
-        var cat = req.Category;   // preserve the row's pool (implicit/explicit)
+        var cat = req.Category;   // preserve the row's pool (implicit/explicit/fractured)
         var next = ModAffixPicker.ToRequirement(picked.Value, ctx.Domain);   // carries the section (regular/desecrated)
         next.Category = cat;
         return next;

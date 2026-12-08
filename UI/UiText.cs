@@ -1,5 +1,4 @@
 using System.Numerics;
-using ImGuiNET;
 
 namespace MyBigCrafter.UI;
 
@@ -39,6 +38,12 @@ public static class UiText
         ImGui.SameLine();
         ImGui.TextUnformatted(text ?? "");
     }
+
+    /// <summary>
+    /// Right edge of the content region in window-local coordinates — the old GetContentRegionMax().X,
+    /// which ImGui 1.91 removed. Valid wherever the cursor is, since avail is measured from the cursor.
+    /// </summary>
+    public static float ContentRegionMaxX() => ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X;
 
     /// <summary>SetTooltip without the printf trap. Call only when the owning item is hovered.</summary>
     public static void Tooltip(string text)

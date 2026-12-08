@@ -6,7 +6,6 @@ using System.Threading;
 using ExileCore2;
 using ExileCore2.Shared;
 using ExileCore2.Shared.Enums;
-using ImGuiNET;
 using MyBigCrafter.Data;
 using MyBigCrafter.Model;
 using MyBigCrafter.UI;
@@ -41,13 +40,21 @@ public class MyBigCrafter : BaseSettingsPlugin<MyBigCrafterSettings>
     private string _status = "";
     private string _loadedName = "";   // file the current craft was loaded/saved as ("" = unsaved)
 
+    private const string OverwritePopup = "##mbc_overwrite";
+    private const string DeletePopup = "##mbc_delete";
+    private bool _saveIsRename;        // which button is waiting on the overwrite confirm (status wording only)
+    private string _pendingDelete;     // the craft the delete confirm is for
+
     public override bool Initialise() => true;
 
     public override void Tick()
     {
         _reader ??= new ItemReader(GameController);
 
-        if (Settings.StartStopHotkey.PressedOnce())
+        // Only from this game's own window: the hotkey is read from the whole desktop, so with several games
+        // running it would otherwise start or stop every crafter at once. Called first so the key's press state
+        // keeps tracking while another window is in front.
+        if (Settings.StartStopHotkey.PressedOnce() && GameController.Window.IsForeground())
         {
             if (_runTask != null) StopRun();
             else if (_exec != null) StartQueue();
@@ -59,7 +66,7 @@ public class MyBigCrafter : BaseSettingsPlugin<MyBigCrafterSettings>
     {
         _currencies.EnsureBuilt();
         _reader ??= new ItemReader(GameController);
-        _exec ??= new CraftExecutor(GameController, _reader);
+        _exec ??= new CraftExecutor(GameController, Name, _reader);
         if (_storage == null)
         {
             _storage = new CraftStorage(ConfigDirectory);
@@ -228,7 +235,7 @@ public class MyBigCrafter : BaseSettingsPlugin<MyBigCrafterSettings>
             ImGui.InputText("##qsearch", ref _queueAddSearch, 64);
             var q = _queueAddSearch.Trim();
 
-            if (ImGui.BeginChild("##qlist", new Vector2(0, 0), ImGuiChildFlags.Border))
+            if (ImGui.BeginChild("##qlist", new Vector2(0, 0), ImGuiChildFlags.Borders))
             {
                 var any = false;
                 foreach (var name in _craftFiles)
@@ -259,11 +266,12 @@ public class MyBigCrafter : BaseSettingsPlugin<MyBigCrafterSettings>
             ImGui.TextColored(UiColors.Match, $"running... {_exec.CurrentItem}  ({_exec.Done}/{_exec.Processed})");
         }
 
-        if (ImGui.BeginChild("##exec_log", new Vector2(0, 180), ImGuiChildFlags.Border))
+        if (ImGui.BeginChild("##exec_log", new Vector2(0, 180), ImGuiChildFlags.Borders))
         {
             foreach (var line in _exec.LogLines)
                 ImGui.TextUnformatted(line);
-            if (running) ImGui.SetScrollHereY(1f);
+            // Follow new lines only while the view sits at the bottom, so scrolling up to read stays put mid-run.
+            if (ImGui.GetScrollY() >= ImGui.GetScrollMaxY()) ImGui.SetScrollHereY(1f);
         }
         ImGui.EndChild();
     }
@@ -331,36 +339,29 @@ public class MyBigCrafter : BaseSettingsPlugin<MyBigCrafterSettings>
         if (ImGui.Combo("##savedlist", ref idx, items, items.Length) && hasFiles && idx >= 0)
         {
             _loadIdx = idx;
-            var loaded = _storage.Load(_craftFiles[idx]);
-            if (loaded != null) { _plan = loaded; _loadedName = _craftFiles[idx]; _status = $"Loaded '{loaded.Name}'"; }
+            var loaded = _storage.Load(_craftFiles[idx], out var loadError);
+            if (loaded != null) { SwitchPlan(loaded); _loadedName = _craftFiles[idx]; _status = $"Loaded '{loaded.Name}'"; }
+            else _status = $"Craft '{_craftFiles[idx]}' {loadError} - the editor still holds the previous craft.";
         }
         ImGui.EndDisabled();
         Tip("Select a saved craft to load it into the editor.");
         ImGui.SameLine();
-        if (ImGui.Button("New")) { _plan = new CraftPlan(); _loadedName = ""; _status = "New craft"; }
+        if (ImGui.Button("New")) { SwitchPlan(new CraftPlan()); _loadedName = ""; _status = "New craft"; }
         Tip("Start a blank new craft.");
         ImGui.SameLine();
         if (ImGui.Button("Duplicate"))
         {
             var clone = _storage.Import(_storage.Export(_plan), out _);
-            if (clone != null) { clone.Name = _plan.Name + " copy"; _plan = clone; _loadedName = ""; _status = "Duplicated - save it to keep it"; }
+            if (clone != null) { clone.Name = _plan.Name + " copy"; SwitchPlan(clone); _loadedName = ""; _status = "Duplicated - save it to keep it"; }
         }
         Tip("Copy this craft under a new name (the original is untouched).");
         ImGui.SameLine();
         ImGui.BeginDisabled(!hasFiles || idx < 0);
-        if (ImGui.Button("Delete"))
-        {
-            _status = $"Deleted '{_craftFiles[idx]}'";
-            _storage.Delete(_craftFiles[idx]);
-            // Leave nothing selected (don't let the next craft slide into the freed slot) and clear the
-            // name field so it can't rename/re-save under the just-deleted name.
-            _loadIdx = -1;
-            _loadedName = "";
-            _plan.Name = name = "";
-            RefreshCraftFiles();
-        }
+        if (ImGui.Button("Delete")) { _pendingDelete = _craftFiles[idx]; ImGui.OpenPopup(DeletePopup); }
         ImGui.EndDisabled();
         Tip("Delete the selected craft's file.");
+        // Drawn outside the Disabled block - a popup begun inside it would come up disabled too.
+        if (DrawDeleteConfirm()) name = _plan.Name;
 
         // The craft currently in the editor: name it, save it, or rename the loaded craft to that name.
         ImGui.AlignTextToFramePadding();
@@ -370,38 +371,15 @@ public class MyBigCrafter : BaseSettingsPlugin<MyBigCrafterSettings>
         if (ImGui.InputTextWithHint("##craftname", "Name this craft to save it...", ref name, 64)) _plan.Name = name;
         ImGui.SameLine();
         ImGui.BeginDisabled(!canSave);
-        if (ImGui.Button("Save"))
-        {
-            // Reconcile against the loaded file: if the name changed, this renames in place (drops the old
-            // file) instead of leaving an orphaned copy. _loadedName is "" for a new craft (plain create).
-            var renamed = !string.IsNullOrEmpty(_loadedName) && _loadedName != _storage.FileKey(_plan.Name);
-            if (_storage.Save(_plan, _loadedName, out var err))
-            {
-                _loadedName = _storage.FileKey(_plan.Name);
-                _status = renamed ? $"Renamed to '{_plan.Name}'" : $"Saved '{_plan.Name}'";
-                RefreshCraftFiles();
-                SelectLoaded();
-            }
-            else _status = "Save failed: " + err;
-        }
+        if (ImGui.Button("Save")) RequestSave(rename: false);
         ImGui.EndDisabled();
         Tip("Save this craft. Renames the file in place if you changed a loaded craft's name (no duplicate).");
         ImGui.SameLine();
         ImGui.BeginDisabled(!canSave || string.IsNullOrEmpty(_loadedName) || _loadedName == _storage.FileKey(_plan.Name));
-        if (ImGui.Button("Rename"))
-        {
-            var old = _loadedName;
-            if (_storage.Save(_plan, _loadedName, out var err))
-            {
-                _loadedName = _storage.FileKey(_plan.Name);
-                _status = $"Renamed '{old}' to '{_plan.Name}'";
-                RefreshCraftFiles();
-                SelectLoaded();
-            }
-            else _status = "Rename failed: " + err;
-        }
+        if (ImGui.Button("Rename")) RequestSave(rename: true);
         ImGui.EndDisabled();
         Tip("Rename the loaded craft to the current name (moves the file, no duplicate).");
+        DrawOverwriteConfirm();
 
         // Share via the clipboard. Talks to the OS clipboard directly (ClipboardUtil) - ImGui's clipboard
         // depends on backend wiring and silently broke share strings.
@@ -417,7 +395,7 @@ public class MyBigCrafter : BaseSettingsPlugin<MyBigCrafterSettings>
             }
             else
             {
-                _plan = imported;
+                SwitchPlan(imported);
                 _loadedName = "";
                 _status = string.IsNullOrWhiteSpace(imported.Name)
                     ? "Imported an unnamed craft - name it and Save to keep it"
@@ -452,6 +430,86 @@ public class MyBigCrafter : BaseSettingsPlugin<MyBigCrafterSettings>
             UiText.Colored(UiColors.Match, _status);   // may carry craft names / import-error snippets ('%'!)
         }
         ImGui.Separator();
+    }
+
+    // The editor windows hold state into the craft they were opened on - a condition-tree reference, node ids,
+    // picker row ids - so every swap of the craft in the editor goes through here and resets them. Otherwise an
+    // open window keeps editing the old craft (or whichever node of the new one shares an id).
+    private void SwitchPlan(CraftPlan plan)
+    {
+        _plan = plan;
+        ConditionEditor.Close();
+        GraphEditor.Reset();
+        ModAffixPicker.Close();
+        ModSetEditor.Reset();
+        ItemSelectionEditor.Reset();
+    }
+
+    // Saving under a name another craft's file already has would silently replace that craft, so that case asks
+    // first. Re-saving the loaded craft under its own name is a plain save.
+    private void RequestSave(bool rename)
+    {
+        _saveIsRename = rename;
+        var key = _storage.FileKey(_plan.Name);
+        if (_storage.Exists(_plan.Name) && !string.Equals(key, _loadedName, StringComparison.OrdinalIgnoreCase))
+            ImGui.OpenPopup(OverwritePopup);
+        else
+            SaveCurrent(rename);
+    }
+
+    // Reconciles against the loaded file: if the name changed, this renames in place (drops the old file)
+    // instead of leaving an orphaned copy. _loadedName is "" for a new craft (plain create).
+    private void SaveCurrent(bool rename)
+    {
+        var old = _loadedName;
+        var renamed = !string.IsNullOrEmpty(old) && old != _storage.FileKey(_plan.Name);
+        if (_storage.Save(_plan, old, out var err))
+        {
+            _loadedName = _storage.FileKey(_plan.Name);
+            _status = rename ? $"Renamed '{old}' to '{_plan.Name}'"
+                : renamed ? $"Renamed to '{_plan.Name}'"
+                : $"Saved '{_plan.Name}'";
+            RefreshCraftFiles();
+            SelectLoaded();
+        }
+        else _status = (rename ? "Rename failed: " : "Save failed: ") + err;
+    }
+
+    private void DrawOverwriteConfirm()
+    {
+        if (!ImGui.BeginPopup(OverwritePopup)) return;
+        var key = _storage.FileKey(_plan.Name);
+        var existing = _craftFiles.FirstOrDefault(f => string.Equals(f, key, StringComparison.OrdinalIgnoreCase)) ?? key;
+        ImGui.TextUnformatted($"A craft named '{existing}' already exists. Replace it with this one?");
+        if (ImGui.Button("Yes, replace it")) { SaveCurrent(_saveIsRename); ImGui.CloseCurrentPopup(); }
+        ImGui.SameLine();
+        if (ImGui.Button("Cancel")) ImGui.CloseCurrentPopup();
+        ImGui.EndPopup();
+    }
+
+    /// <summary>The Delete confirmation. True on the frame the craft was deleted.</summary>
+    private bool DrawDeleteConfirm()
+    {
+        if (!ImGui.BeginPopup(DeletePopup)) return false;
+        var deleted = false;
+        ImGui.TextUnformatted($"Delete the craft '{_pendingDelete}'? This can't be undone.");
+        if (ImGui.Button("Yes, delete it"))
+        {
+            _status = $"Deleted '{_pendingDelete}'";
+            _storage.Delete(_pendingDelete);
+            // Leave nothing selected (don't let the next craft slide into the freed slot) and clear the
+            // name field so it can't rename/re-save under the just-deleted name.
+            _loadIdx = -1;
+            _loadedName = "";
+            _plan.Name = "";
+            RefreshCraftFiles();
+            deleted = true;
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Cancel")) ImGui.CloseCurrentPopup();
+        ImGui.EndPopup();
+        return deleted;
     }
 
     private static void Tip(string text)
@@ -700,12 +758,10 @@ public class MyBigCrafter : BaseSettingsPlugin<MyBigCrafterSettings>
         }
 
         _exec.EarlyLeagueCursorOverride = Settings.EarlyLeagueCursorOverride.Value;
-        // Funcs, not snapshots: the sliders keep working mid-run.
-        _exec.SpeedPercent = () => Settings.InputSpeed.Value;
-        _exec.MouseSpeedPercent = () => Settings.MouseSpeed.Value;
-        _exec.WobblePercent = () => Settings.MouseWobble.Value;
+        // Funcs, not snapshots: the settings keep working mid-run.
         _exec.MaxLatencyMs = () => Settings.MaxPingMs.Value;
         _exec.VerboseLog = () => Settings.DetailedLog.Value;
+        _exec.UnlimitedRetries = () => Settings.UnlimitedApplyRetries.Value;
 
         _cts?.Cancel();
         _cts?.Dispose();
@@ -715,21 +771,19 @@ public class MyBigCrafter : BaseSettingsPlugin<MyBigCrafterSettings>
 
     private async SyncTask<bool> RunQueue(CancellationToken ct)
     {
+        var plans = new List<CraftPlan>();
         foreach (var craftName in _run.Queue.ToList())
         {
-            ct.ThrowIfCancellationRequested();
-            var plan = _storage.Load(craftName);
-            if (plan == null) { _exec.Log($"Craft '{craftName}' not found - skipping."); continue; }
-
-            _exec.Log($"=== {plan.Name} ===");
-            if (_run.Mode == RunMode.Stash)
-                await _exec.RunStash(plan, _run.InputTab, _run.CurrencyTab, _run.OutputTab, ct);
-            else
-                await _exec.Run(plan, ct);
-            _stats?.Record(plan.Name, _exec.Done, _exec.Spent, PriceForSpend(_exec.Spent));   // fold run into lifetime stats
+            var plan = _storage.Load(craftName, out var loadError);
+            if (plan == null) { _exec.Log($"Craft '{craftName}' {loadError} - skipping."); continue; }
+            plans.Add(plan);
         }
-        _exec.Log("Queue complete.");
-        return true;
+
+        // One session for the whole queue (input lock, tabs, stock check); each craft folds into lifetime stats as it ends.
+        var ok = await _exec.RunQueue(plans, _run,
+            plan => _stats?.Record(plan.Name, _exec.Done, _exec.Spent, PriceForSpend(_exec.Spent)), ct);
+        _exec.Log(ok ? "Queue complete." : "Queue stopped.");
+        return ok;
     }
 
     // count x per-unit price for each priced currency in this run's spend - the cost basis captured now. Uses a

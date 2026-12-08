@@ -14,22 +14,21 @@ public sealed class CurrencyStack
     public ClickTarget Target => new(Center, Size);
 }
 
-/// <summary>Builds a BaseName -> stack lookup from read items (currency available to apply).</summary>
+/// <summary>Builds a BaseName -> stack lookup (currency available to apply). Stacks of the same currency are
+/// summed; the click target is the first stack in the given order (callers pass slots in screen order).</summary>
 public static class CurrencyIndex
 {
-    public static Dictionary<string, CurrencyStack> Build(IEnumerable<ReadItem> items)
+    public static Dictionary<string, CurrencyStack> Build(IEnumerable<(string BaseName, int Count, Vector2 Center, Vector2 Size)> stacks)
     {
         var map = new Dictionary<string, CurrencyStack>(StringComparer.OrdinalIgnoreCase);
-        foreach (var it in items)
+        foreach (var (name, count, center, size) in stacks)
         {
-            var name = it.Data?.BaseName;
             if (string.IsNullOrEmpty(name)) continue;
 
-            var count = it.Data.StackInfo?.Count ?? 1;
             if (map.TryGetValue(name, out var existing))
                 map[name] = new CurrencyStack { BaseName = name, Count = existing.Count + count, Center = existing.Center, Size = existing.Size };
             else
-                map[name] = new CurrencyStack { BaseName = name, Count = count, Center = it.Center, Size = it.Size };
+                map[name] = new CurrencyStack { BaseName = name, Count = count, Center = center, Size = size };
         }
 
         return map;

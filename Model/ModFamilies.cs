@@ -44,7 +44,87 @@ public static class ModFamilies
     {
         var gen = AffixToGen(affix);
         if (gen == null || string.IsNullOrEmpty(basePath)) return Array.Empty<ModFamily>();
-        return PoeModData.Instance.ModFamiliesFor(basePath, gen, EmptyToNull(section));
+
+        // The library rebuilds the family list on every call and the picker asks every frame - memoize (static
+        // game data; only once the library is ready, so an answer given mid-load can't stick).
+        var key = basePath + "|" + gen + "|" + (section ?? "");
+        if (SingleCache.TryGetValue(key, out var cached)) return cached;
+
+        var families = WithMapDisplay(PoeModData.Instance.ModFamiliesFor(basePath, gen, EmptyToNull(section)));
+        if (PoeModData.Instance.IsReady) SingleCache[key] = families;
+        return families;
+    }
+
+    private static readonly Dictionary<string, IReadOnlyList<ModFamily>> SingleCache = new(StringComparer.Ordinal);
+
+    // ---------------- waystone (area-domain) reward tax ----------------
+
+    // The "reward tax" bolted onto every waystone mod: each one carries a fixed "#% more Waystones found in Area"
+    // plus exactly one of Rarity / Pack size / Monster effectiveness / Magic-and-rare packs. These lines repeat
+    // on every mod and bury the actual effect, so the picker hides them (see DisplayText). PoE2's ids differ from
+    // PoE1's (map_item_drop_quantity_+% & co.), and have no stat_descriptions entry of their own - they only exist
+    // in the mods' baked text - so translating the stats renders just the real effect lines.
+    private static readonly HashSet<string> MapRewardStats = new(StringComparer.Ordinal)
+    {
+        "map_map_item_drop_chance_+%_final_from_map",
+        "map_item_drop_rarity_+%_final_from_map",
+        "map_pack_size_+%_final_from_map",
+        "map_monster_potency_+%_final_from_map",
+        "map_number_of_magic_and_rare_packs_+%_final_and_rare_monster_modifiers_chance_+%_final_from_map",
+    };
+
+    private static readonly Regex SignedNumber = new(@"(?<s>[-+]?)\d+(?:\.\d+)?", RegexOptions.Compiled);
+
+    // Mod text is static game data: memoize the per-mod display (keyed by the unique mod id).
+    private static readonly Dictionary<string, string> DisplayByModId = new(StringComparer.Ordinal);
+
+    /// <summary>The families with each waystone family's label reduced to its real effect. Other domains pass
+    /// through untouched (same list instance when nothing changed).</summary>
+    private static IReadOnlyList<ModFamily> WithMapDisplay(IReadOnlyList<ModFamily> families)
+    {
+        List<ModFamily> result = null;
+        for (var i = 0; i < families.Count; i++)
+        {
+            var f = families[i];
+            var mod = f.Tiers.Count > 0 ? PoeModData.Instance.GetMod(f.Tiers[0].ModId) : null;
+            if (mod == null || !string.Equals(mod.Domain, "area", StringComparison.OrdinalIgnoreCase)) continue;
+
+            var display = DisplayText(mod);
+            if (display == f.Display) continue;
+            result ??= new List<ModFamily>(families);
+            result[i] = new ModFamily(f.Group, display, f.Tiers);
+        }
+        return result ?? families;
+    }
+
+    /// <summary>Picker label for a waystone (area-domain) mod with the reward-tax lines dropped, so a Monster
+    /// Damage mod reads "#% increased Monster Damage" instead of also listing "#% more Waystones found in Area /
+    /// #% more Magic and Rare Monsters / ...". TranslateStats tags each rendered line with the stats behind it, so
+    /// a line is reward tax iff all of its stats are reward stats; if nothing else is left, the reward IS the mod's
+    /// identity and the full text stays.</summary>
+    private static string DisplayText(ModInfo m)
+    {
+        if (DisplayByModId.TryGetValue(m.Id, out var cached)) return cached;
+
+        string text;
+        if (m.Stats == null || m.Stats.Count == 0) text = Strip(m.Text);
+        else
+        {
+            var values = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (var s in m.Stats) values[s.Id] = s.Max;
+            var kept = PoeModData.Instance.TranslateStats(values)
+                .Where(l => l.StatIds.Any(id => !MapRewardStats.Contains(id)))
+                .Select(l => l.Text)
+                .ToList();
+            // Translated lines carry plain signed numbers ("-12% maximum Player Resistances"), not the "-(12-15)"
+            // ranges of the baked text, so keep the sign: Strip would swallow it and flip the line's meaning.
+            text = kept.Count > 0
+                ? SignedNumber.Replace(string.Join(" / ", kept), "${s}#").Trim()
+                : Strip(m.Text);
+        }
+
+        if (PoeModData.Instance.IsReady) DisplayByModId[m.Id] = text;
+        return text;
     }
 
     // Merged multi-base results, memoized (static game data; the picker re-queries every frame, and a merge

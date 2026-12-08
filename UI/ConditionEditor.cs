@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using ImGuiNET;
 using MyBigCrafter.Model;
 
 namespace MyBigCrafter.UI;
@@ -35,14 +34,17 @@ public static class ConditionEditor
     private static string _openTitle = "";
     private static bool _focusNext;   // bring the window to the front on the next draw (set by Open)
     private static IReadOnlyList<string> _scopeBases = Array.Empty<string>();   // for base-dependent enum options
+    private static bool _openAllowCategory;
 
     /// <summary>
     /// Opens the editor window for a condition tree. <paramref name="key"/> is a stable id for the owner
-    /// (e.g. "chk3" or "selfilter").
+    /// (e.g. "chk3" or "selfilter"). <paramref name="allowCategory"/> shows the Explicit/Fractured choice on
+    /// mod leaves (matters for item selection; Check nodes leave it off and match every explicit mod).
     /// </summary>
-    public static void Open(string key, Condition root, string title)
+    public static void Open(string key, Condition root, string title, bool allowCategory = false)
     {
         _openKey = key;
+        _openAllowCategory = allowCategory;
         _openRoot = root;
         _openTitle = title;
         _focusNext = true;   // re-opening an already-open editor raises it (it may sit behind the main window)
@@ -54,6 +56,14 @@ public static class ConditionEditor
         if (ReferenceEquals(_openRoot, root)) _openKey = "";
     }
 
+    /// <summary>Closes the editor whatever it is editing - for when the craft in the editor is swapped for
+    /// another, since the window holds a reference into the old craft's condition tree.</summary>
+    public static void Close()
+    {
+        _openKey = "";
+        _openRoot = null;
+    }
+
     /// <summary>Renders the open editor window, if any. Call once per frame from the crafts page (any sub-tab).
     /// Takes the whole plan: mod picking needs the selection's base/class context, Set leaves need the
     /// plan's mod sets.</summary>
@@ -61,7 +71,7 @@ public static class ConditionEditor
     {
         if (_openKey.Length == 0 || _openRoot == null) return;
 
-        var ctx = new Ctx(new ModRequirementRow.Ctx(basePaths, domain, plan.ItemClass), plan.ModSets);
+        var ctx = new Ctx(new ModRequirementRow.Ctx(basePaths, domain, plan.ItemClass), _openAllowCategory, plan.ModSets);
         _scopeBases = basePaths ?? Array.Empty<string>();
 
         ImGui.SetNextWindowSize(new Vector2(700, 480), ImGuiCond.FirstUseEver);
@@ -85,9 +95,10 @@ public static class ConditionEditor
     private readonly struct Ctx
     {
         public readonly ModRequirementRow.Ctx Row;      // picker/library context, shared with the mod-row widget
+        public readonly bool AllowCategory;             // offer the fractured toggle on mod leaves (item selection)
         public readonly IReadOnlyList<ModSet> Sets;     // the plan's mod sets (Set leaves pick from these)
-        public Ctx(ModRequirementRow.Ctx row, IReadOnlyList<ModSet> sets)
-        { Row = row; Sets = sets; }
+        public Ctx(ModRequirementRow.Ctx row, bool allowCategory, IReadOnlyList<ModSet> sets)
+        { Row = row; AllowCategory = allowCategory; Sets = sets; }
     }
 
     /// <returns>true if the parent should remove this node.</returns>
@@ -107,7 +118,7 @@ public static class ConditionEditor
         if (boxed)
         {
             ImGui.PushStyleColor(ImGuiCol.ChildBg, GroupTint(depth));
-            ImGui.BeginChild($"box{id}", new Vector2(0, 0), ImGuiChildFlags.Border | ImGuiChildFlags.AutoResizeY);
+            ImGui.BeginChild($"box{id}", new Vector2(0, 0), ImGuiChildFlags.Borders | ImGuiChildFlags.AutoResizeY);
         }
 
         // --- sentence header ---
@@ -204,7 +215,7 @@ public static class ConditionEditor
 
         // Right-align the remove button so every row's "x" lines up in a column on the right.
         var bw = ImGui.GetFrameHeight();
-        var xPos = ImGui.GetContentRegionMax().X - bw;
+        var xPos = UiText.ContentRegionMaxX() - bw;
         ImGui.SameLine();
         if (ImGui.GetCursorPosX() < xPos) ImGui.SameLine(xPos);
         if (ImGui.Button("x##rml", new Vector2(bw, 0))) remove = true;
@@ -282,7 +293,7 @@ public static class ConditionEditor
     private static void DrawHasMod(Condition c, Ctx ctx, string id)
     {
         c.Mod ??= new ModRequirement { Category = ModCategory.Explicit };
-        var replaced = ModRequirementRow.Draw($"{id}_mod", c.Mod, ctx.Row, _modColW);
+        var replaced = ModRequirementRow.Draw($"{id}_mod", c.Mod, ctx.Row, _modColW, allowFractured: ctx.AllowCategory);
         if (replaced != null) c.Mod = replaced;
     }
 
@@ -424,7 +435,12 @@ public static class ConditionEditor
                 var m = c.Mod;
                 string pfx;
                 if (m != null && string.Equals(m.Section, ModFamilies.DesecratedSection, StringComparison.OrdinalIgnoreCase)) pfx = "desecrated ";
-                else pfx = m?.Category == ModCategory.Implicit ? "implicit " : "";
+                else pfx = m?.Category switch
+                {
+                    ModCategory.Implicit => "implicit ",
+                    ModCategory.Fractured => "fractured ",
+                    _ => "",
+                };
                 r = pfx + (string.IsNullOrEmpty(m?.Label) ? "(mod)" : m.Label);
                 if (m != null && m.Tier > 0) r += $" T{m.Tier}+";
                 if (m?.MinValues is { } mv && mv.Exists(v => v.HasValue))

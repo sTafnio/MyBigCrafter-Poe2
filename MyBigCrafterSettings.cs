@@ -2,7 +2,6 @@ using System.Windows.Forms;
 using ExileCore2.Shared.Attributes;
 using ExileCore2.Shared.Interfaces;
 using ExileCore2.Shared.Nodes;
-using ImGuiNET;
 using Newtonsoft.Json;
 
 namespace MyBigCrafter;
@@ -17,29 +16,23 @@ public class MyBigCrafterSettings : ISettings
     public HotkeyNode StartStopHotkey { get; set; } = Keys.End;
 #pragma warning restore CS0618
 
-    [JsonIgnore]
-    public CustomNode InputHeader { get; set; } = new(() => ImGui.SeparatorText("Input"));
-
-    [Menu("Input speed %", "Scales the crafting pace: the delays around every click and key press, and how long " +
-        "keys are held. 100 reproduces the calibrated default; higher is faster but less human-like. " +
-        "Mouse travel time has its own slider, so slowing the craft down doesn't crawl the cursor.")]
-    public RangeNode<int> InputSpeed { get; set; } = new(100, 50, 200);
-
-    [Menu("Mouse speed %", "Scales only how fast the cursor travels to its target. " +
-        "100 reproduces the calibrated default; higher is faster but less human-like.")]
-    public RangeNode<int> MouseSpeed { get; set; } = new(100, 50, 200);
-
-    [Menu("Mouse wobble %", "How much the cursor path meanders on its way to each click. " +
-        "0 is a nearly straight glide, 200 wanders visibly. Timing stays humanized regardless.")]
-    public RangeNode<int> MouseWobble { get; set; } = new(100, 0, 200);
+    // Input pacing, mouse paths and background input are InputHumanizer's settings - this plugin drives its input
+    // through that plugin.
 
     [JsonIgnore]
     public CustomNode SafetyHeader { get; set; } = new(() => ImGui.SeparatorText("Safety"));
 
     [Menu("Max ping to craft (ms)", "An apply is not started while the game's ping is above this. The run waits up to 30 s " +
-        "for a spike to pass, then stops. Acknowledgement waits also scale with the ping. A click is never re-sent on a " +
+        "for a spike to pass, then stops. Acknowledgement waits also scale with the ping. Unless Unlimited apply retries is on, a click is never re-sent on a " +
         "slow answer - a second click would roll the item twice once the lag clears.")]
     public RangeNode<int> MaxPingMs { get; set; } = new(1000, 100, 5000);
+
+    [Menu("Unlimited apply retries", "Keeps retrying an apply until it is verified instead of stopping. By default a currency that " +
+        "never arms or is refused by the game (nothing consumed, item unchanged) is retried once, and a click the server never " +
+        "acknowledges aborts the run. Turn this on to work around the game bug where a currency is randomly refused as unusable " +
+        "until it is tried again: all three cases then retry until they work. Note a click the server merely answered slowly is " +
+        "re-sent too, rolling the item twice. A confirmed misclick still aborts.")]
+    public ToggleNode UnlimitedApplyRetries { get; set; } = new(false);
 
     [Menu("Detailed log", "Logs what every Check evaluated (rarity and each explicit mod with its values, PASS/fail). " +
         "Turn on to diagnose a roll that was kept or rerolled unexpectedly.")]

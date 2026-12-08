@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using ImGuiNET;
 using MyBigCrafter.Data;
 using MyBigCrafter.Model;
 using PoeModDataLib.Api;
@@ -16,6 +15,15 @@ public static class ItemSelectionEditor
     private const float LabelW = 115f;
     private const float ComboW = 220f;
     private static string _category = "";
+
+    /// <summary>Closes the Add-bases window and lets the category follow the next craft's class again - for when
+    /// the craft in the editor is swapped (the category is only seeded from the craft while it is empty).</summary>
+    public static void Reset()
+    {
+        _category = "";
+        _addOpen = false;
+        _addSearch = "";
+    }
 
     public static void Draw(CraftPlan plan)
     {
@@ -60,7 +68,7 @@ public static class ItemSelectionEditor
         if (plan.Filter?.Children.Count > 0)
             UiText.Wrapped(ConditionEditor.Summary(plan.Filter));   // mod labels contain '%'
         if (ImGui.Button("Edit##filter"))
-            ConditionEditor.Open("selfilter", plan.Filter, "Advanced filter");
+            ConditionEditor.Open("selfilter", plan.Filter, "Advanced filter", allowCategory: true);
 
         DrawAddWindow(plan);
     }
@@ -86,7 +94,7 @@ public static class ItemSelectionEditor
             ImGui.TextDisabled($"({note})");
         }
         var bw = ImGui.GetFrameHeight();
-        var xPos = ImGui.GetContentRegionMax().X - bw;
+        var xPos = UiText.ContentRegionMaxX() - bw;
         ImGui.SameLine();
         if (ImGui.GetCursorPosX() < xPos) ImGui.SameLine(xPos);
         return ImGui.Button($"x##{id}", new Vector2(bw, 0));
@@ -189,7 +197,7 @@ public static class ItemSelectionEditor
             ImGui.InputTextWithHint("##bsearch", "Search bases... (click a base to add or remove it)", ref _addSearch, 64);
             var q = _addSearch.Trim();
 
-            if (ImGui.BeginChild("##blist", new Vector2(0, 0), ImGuiChildFlags.Border))
+            if (ImGui.BeginChild("##blist", new Vector2(0, 0), ImGuiChildFlags.Borders))
             {
                 if (!hasClass)
                 {
@@ -240,7 +248,7 @@ public static class ItemSelectionEditor
 
         var rows = Math.Min(options.Count, 8);
         var height = rows * ImGui.GetFrameHeightWithSpacing() + ImGui.GetStyle().WindowPadding.Y * 2;
-        if (ImGui.BeginChild("##gslist", new Vector2(0, height), ImGuiChildFlags.Border))
+        if (ImGui.BeginChild("##gslist", new Vector2(0, height), ImGuiChildFlags.Borders))
         {
             foreach (var o in options)
             {

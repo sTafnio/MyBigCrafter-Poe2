@@ -5,7 +5,7 @@ using ExileCore2;
 using ExileCore2.PoEMemory.Elements;
 using ExileCore2.Shared;
 using ExileCore2.Shared.Enums;
-using MyBigCrafter.Input;
+using InputHumanizer.Input;
 
 namespace MyBigCrafter.Data;
 
@@ -69,7 +69,8 @@ public sealed class StashController
             for (var i = 0; i < steps; i++)
             {
                 if (!await input.KeyDown(key, ct)) return false;
-                if (!await input.KeyUp(key, false, ct)) return false;
+                // Un-cancellable: the key is down now, and a stop mid-hold must still lift it.
+                if (!await input.KeyUp(key, false, CancellationToken.None)) return false;
             }
 
             if (await WaitFor(() => CurrentIndex == target, SwitchTimeoutMs, ct))

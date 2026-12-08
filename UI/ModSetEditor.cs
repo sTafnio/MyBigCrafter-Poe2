@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
-using ImGuiNET;
 using MyBigCrafter.Model;
 
 namespace MyBigCrafter.UI;
@@ -20,13 +19,22 @@ public static class ModSetEditor
     private static ModSet _nameEditFor;   // the set instance the name buffer belongs to
     private static string _status = "";
 
+    /// <summary>Back to the first set with no pending rename or message - for when the craft in the editor is swapped.</summary>
+    public static void Reset()
+    {
+        _selected = 0;
+        _nameEdit = "";
+        _nameEditFor = null;
+        _status = "";
+    }
+
     public static void Draw(CraftPlan plan, IReadOnlyList<string> basePaths, string domain)
     {
         var sets = plan.ModSets;
         if (_selected >= sets.Count) _selected = sets.Count - 1;
 
         // --- left: the craft's sets ---
-        if (ImGui.BeginChild("##msetlist", new Vector2(230, 0), ImGuiChildFlags.Border))
+        if (ImGui.BeginChild("##msetlist", new Vector2(230, 0), ImGuiChildFlags.Borders))
         {
             for (var i = 0; i < sets.Count; i++)
             {
@@ -49,7 +57,7 @@ public static class ModSetEditor
         ImGui.SameLine();
 
         // --- right: the selected set ---
-        if (ImGui.BeginChild("##msetedit", new Vector2(0, 0), ImGuiChildFlags.Border))
+        if (ImGui.BeginChild("##msetedit", new Vector2(0, 0), ImGuiChildFlags.Borders))
         {
             if (_selected < 0 || _selected >= sets.Count)
                 ImGui.TextDisabled("Add a set on the left to start.");
@@ -115,7 +123,7 @@ public static class ModSetEditor
             if (replaced != null) set.Mods[i] = replaced;
 
             var bw = ImGui.GetFrameHeight();
-            var xPos = ImGui.GetContentRegionMax().X - bw;
+            var xPos = UiText.ContentRegionMaxX() - bw;
             ImGui.SameLine();
             if (ImGui.GetCursorPosX() < xPos) ImGui.SameLine(xPos);
             if (ImGui.Button("x##rm", new Vector2(bw, 0))) removeAt = i;

@@ -94,7 +94,7 @@ public sealed class StatsStore
 
     private void Save()
     {
-        try { File.WriteAllText(_file, JsonConvert.SerializeObject(_byName, Json)); }
+        try { SafeFile.WriteAllText(_file, JsonConvert.SerializeObject(_byName, Json)); }
         catch { /* best-effort */ }
     }
 }

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using ImGuiNET;
 using Newtonsoft.Json;
 using MyBigCrafter.Data;
 using MyBigCrafter.Model;
@@ -28,6 +27,18 @@ public static class GraphEditor
     private static bool _applyFocus;    // raise the Apply window on its next draw (set on open/re-open)
     private static Vector2 _addAtPos;   // graph-space position for the empty-canvas "add node" menu
     private static string _curFilter = "";
+
+    /// <summary>Forgets every per-craft bit of editor state - selection, armed link, open node windows, view.
+    /// Node ids are only unique within one craft, so after the craft is swapped they would point at whichever
+    /// node of the new one happens to share the id.</summary>
+    public static void Reset()
+    {
+        _scroll = Vector2.Zero;
+        _selected = -1;
+        _linkFrom = -1;
+        _applyEdit = -1;
+        _curFilter = "";
+    }
 
     public static void Draw(CraftPlan plan, CurrencyCatalog currencies)
     {
@@ -66,7 +77,8 @@ public static class GraphEditor
         ImGui.SetNextWindowSize(new Vector2(320, 0), ImGuiCond.FirstUseEver);
         if (_applyFocus) { ImGui.SetNextWindowFocus(); _applyFocus = false; }
         var open = true;
-        if (ImGui.Begin("Apply step##applyedit", ref open))
+        // NoDocking: avoid the docking resize-loop that flickers white and freezes these tool windows.
+        if (ImGui.Begin("Apply step##applyedit", ref open, ImGuiWindowFlags.NoDocking))
         {
             // Ordered list: each row drags vertically to reorder, with an "x" to remove it (same idiom as the
             // craft queue on the Main page).
@@ -134,7 +146,7 @@ public static class GraphEditor
 
     private static void DrawCanvas(CraftGraph graph)
     {
-        if (!ImGui.BeginChild("##canvas", new Vector2(0, 360), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
+        if (!ImGui.BeginChild("##canvas", new Vector2(0, 360), ImGuiChildFlags.Borders, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
             ImGui.EndChild();
             return;
@@ -231,7 +243,7 @@ public static class GraphEditor
         var bg = NodeColor(n.Type);
         var selected = _selected == n.Id;
         dl.AddRectFilled(p, p + size, ImGui.GetColorU32(bg), 5f);
-        dl.AddRect(p, p + size, ImGui.GetColorU32(selected ? UiColors.Accent : new Vector4(0, 0, 0, 0.6f)), 5f, ImDrawFlags.None, selected ? 2.5f : 1.2f);
+        dl.AddRect(p, p + size, ImGui.GetColorU32(selected ? UiColors.Accent : new Vector4(0, 0, 0, 0.6f)), 5f, selected ? 2.5f : 1.2f, ImDrawFlags.None);
 
         dl.AddText(p + new Vector2(PadX, PadTop), ImGui.GetColorU32(new Vector4(1, 1, 1, 1)), NodeTitle(n.Type));
         var lineCol = ImGui.GetColorU32(new Vector4(0.85f, 0.85f, 0.85f, 1));

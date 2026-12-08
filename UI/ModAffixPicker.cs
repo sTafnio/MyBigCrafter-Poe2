@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using ImGuiNET;
 using MyBigCrafter.Model;
 using PoeModDataLib.Api;
 
@@ -41,6 +40,16 @@ public static class ModAffixPicker
     {
         _openId = id;
         _focusNext = true;
+    }
+
+    /// <summary>Closes the picker and forgets its per-row searches - for when the craft in the editor is swapped:
+    /// a picker id names a row of the craft it was opened from (e.g. "mset_0_2"), which in another craft is a
+    /// different row.</summary>
+    public static void Close()
+    {
+        _openId = null;
+        Search.Clear();
+        Expanded.Clear();
     }
 
     public static PickResult? Draw(string id, IReadOnlyList<string> basePaths, string domain, string itemClass,

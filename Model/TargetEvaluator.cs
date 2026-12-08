@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ExileCore2.PoEMemory.Components;
 using ExileCore2.PoEMemory.MemoryObjects;
 using ItemFilterLibrary;
 using PoeModDataLib.Api;
@@ -12,15 +13,58 @@ namespace MyBigCrafter.Model;
 public static class TargetEvaluator
 {
     /// <summary>True if the item has the required mod. Used by CHECK nodes: explicit requirements search the
-    /// explicit list (regular and desecrated mods both live there); implicits search the implicit lists.</summary>
+    /// explicit list (regular, desecrated and fractured mods all live there); fractured requirements (item
+    /// selection's "fractured" toggle) only the fractured ones; implicits search the implicit lists.</summary>
     public static bool SatisfiedForCheck(ModRequirement req, ItemData item)
     {
         if (req == null || item?.ModsInfo == null) return false;
         var m = item.ModsInfo;
-        var present = req.Category == ModCategory.Implicit
-            ? AnyMatch(req, m.ImplicitMods, item) || AnyMatch(req, m.CorruptionImplicitMods, item)
-            : AnyMatch(req, m.ExplicitMods, item);
+        var present = req.Category switch
+        {
+            ModCategory.Implicit => AnyMatch(req, m.ImplicitMods, item) || AnyMatch(req, m.CorruptionImplicitMods, item),
+            ModCategory.Fractured => AnyMatch(req, FracturedMods(item), item),
+            _ => AnyMatch(req, m.ExplicitMods, item),
+        };
         return req.MustHave ? present : !present;
+    }
+
+    // The Mods component keeps PoE1's field order: Identified (bool) @+0x90, the fractured-mod count (byte) @+0x92,
+    // ItemRarity (int) @+0x94 - mapped live in Dec 2026 on a fractured crossbow against ten unfractured items.
+    // ExileCore2's own ModsStruct.FracturedModsCount reads the wrong offset (0 on the fractured item, 40 on some
+    // magic jewellery), and PoE2's ItemFilterLibrary has no fractured members at all, so the byte is read here.
+    private const int IdentifiedOffset = 0x90, FracturedCountOffset = 0x92, RarityOffset = 0x94;
+
+    /// <summary>How many of the item's explicit mods are fractured. The game stores only this count, no per-mod
+    /// flag. The read is trusted only while its neighbours still match what the core reports (Identified and
+    /// ItemRarity) and it fits the explicit list: if a game patch shifts the layout this answers 0 - "not
+    /// fractured" - instead of garbage. 0 when unreadable.</summary>
+    public static int FracturedCount(ItemData item)
+    {
+        try
+        {
+            var explicits = item?.ModsInfo?.ExplicitMods?.Count ?? 0;
+            var mods = item?.Entity?.GetComponent<Mods>();
+            if (explicits == 0 || mods == null || mods.Address == 0) return 0;
+
+            var b = mods.M.ReadBytes(mods.Address + IdentifiedOffset, RarityOffset - IdentifiedOffset + 4);
+            if (b == null || b.Length < 8) return 0;
+            if (b[0] != (mods.Identified ? 1 : 0)) return 0;
+            if (BitConverter.ToInt32(b, RarityOffset - IdentifiedOffset) != (int)mods.ItemRarity) return 0;
+
+            int count = b[FracturedCountOffset - IdentifiedOffset];
+            return count <= explicits ? count : 0;
+        }
+        catch { return 0; }
+    }
+
+    /// <summary>The item's fractured mods: the first <see cref="FracturedCount"/> entries of its explicit list.
+    /// Fracturing moves the mod to the top of the list (PoE1's ItemFilterLibrary relies on the same layout);
+    /// confirmed on six fractured items against their tooltips in Dec 2026.
+    public static IEnumerable<ItemMod> FracturedMods(ItemData item)
+    {
+        var n = FracturedCount(item);
+        var explicits = item?.ModsInfo?.ExplicitMods;
+        return n <= 0 || explicits == null ? Array.Empty<ItemMod>() : explicits.Take(n);
     }
 
     /// <summary>Counts the item's explicit mods (optionally one affix side only) that match at least one
@@ -82,7 +126,7 @@ public static class TargetEvaluator
 
         // The regular and desecrated pools share groups and stats but are separate ladders - a requirement
         // from one section must match a mod of that section.
-        if (req.Category == ModCategory.Explicit)
+        if (req.Category is ModCategory.Explicit or ModCategory.Fractured)
         {
             var desecrated = string.Equals(cls.Domain, ModFamilies.DesecratedSection, StringComparison.OrdinalIgnoreCase);
             var wantDesecrated = string.Equals(req.Section, ModFamilies.DesecratedSection, StringComparison.OrdinalIgnoreCase);

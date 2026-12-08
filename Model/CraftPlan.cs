@@ -6,10 +6,11 @@ using PoeModDataLib.Api;
 
 namespace MyBigCrafter.Model;
 
-public enum ModCategory { Explicit, Implicit }
+// Saved by name (StringEnumConverter), so the order is free to change.
+public enum ModCategory { Explicit, Fractured, Implicit }
 
 /// <summary>A mod requirement: the item must have (or, if MustHave is false, must NOT have) a mod from this
-/// ladder, matched against the item's mods of the given <see cref="Category"/> (explicit / implicit). Tier is
+/// ladder, matched against the item's mods of the given <see cref="Category"/> (explicit / fractured / implicit). Tier is
 /// fixed when chosen from the picker (0 = any; else the item's mod must be that tier or better). Minimum
 /// rolled values are optional per-value bounds (e.g. just the life half of a hybrid +armour/+life prefix).</summary>
 public sealed class ModRequirement

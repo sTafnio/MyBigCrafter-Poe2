@@ -68,7 +68,7 @@ public sealed class CraftStorage
 
     public void SaveRunConfig(RunConfig config)
     {
-        try { File.WriteAllText(Path.Combine(_configDir, "runconfig.json"), JsonConvert.SerializeObject(config, JsonSettings)); }
+        try { SafeFile.WriteAllText(Path.Combine(_configDir, "runconfig.json"), JsonConvert.SerializeObject(config, JsonSettings)); }
         catch { /* ignore */ }
     }
 
@@ -101,11 +101,18 @@ public sealed class CraftStorage
         error = null;
         try
         {
-            var file = Path.Combine(_folder, Sanitize(plan.Name) + ".json");
-            File.WriteAllText(file, JsonConvert.SerializeObject(plan, JsonSettings));
+            SafeFile.WriteAllText(FileOf(plan.Name), JsonConvert.SerializeObject(plan, JsonSettings));
             return true;
         }
         catch (Exception e) { error = e.Message; return false; }
+    }
+
+    /// <summary>True when a saved craft already sits under this name's file - including a name that only
+    /// differs in case, or in characters that sanitise to the same file name.</summary>
+    public bool Exists(string name)
+    {
+        try { return File.Exists(FileOf(name)); }
+        catch { return false; }
     }
 
     /// <summary>The on-disk key (file base name, no extension) a craft with this display name is stored under -
@@ -126,28 +133,34 @@ public sealed class CraftStorage
         return true;
     }
 
-    public CraftPlan Load(string name)
+    /// <summary>Reads a saved craft. Null when there is no such craft or its file can't be read, with the reason
+    /// in <paramref name="error"/>, phrased to follow the craft's name ("not found", "couldn't be read (...)").</summary>
+    public CraftPlan Load(string name, out string error)
     {
+        error = null;
         try
         {
-            var file = Path.Combine(_folder, Sanitize(name) + ".json");
-            if (!File.Exists(file)) return null;
+            var file = FileOf(name);
+            if (!File.Exists(file)) { error = "not found"; return null; }
             var plan = JsonConvert.DeserializeObject<CraftPlan>(File.ReadAllText(file), JsonSettings);
+            if (plan == null) error = "is empty";
             plan?.Normalize();   // migrate pre-per-base skill lists, drop stale skill picks
             return plan;
         }
-        catch { return null; }
+        catch (Exception e) { error = "couldn't be read (" + e.Message + ")"; return null; }
     }
 
     public void Delete(string name)
     {
         try
         {
-            var file = Path.Combine(_folder, Sanitize(name) + ".json");
+            var file = FileOf(name);
             if (File.Exists(file)) File.Delete(file);
         }
         catch { /* ignore */ }
     }
+
+    private string FileOf(string name) => Path.Combine(_folder, Sanitize(name) + ".json");
 
     /// <summary>Compact, paste-safe share string ("MBC2:" + base64 of deflate-compressed compact JSON).</summary>
     public string Export(CraftPlan plan)

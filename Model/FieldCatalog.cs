@@ -42,6 +42,7 @@ public static class FieldCatalog
         Num ("OpenSuffix",  "Open suffixes",  i => Math.Max(0, i.ModsInfo?.OpenSuffixCount ?? 0)),
         Num ("Sockets",     "Sockets",        i => i.SocketInfo?.SocketNumber ?? 0),
         Num ("ImplicitCount", "Implicit count", i => i.ModsInfo?.ImplicitMods?.Count ?? 0),
+        Num ("FracturedCount", "Fractured count", TargetEvaluator.FracturedCount),
         // Defensive scores (0 on items without the relevant defence).
         Num ("Armour",       "Armour",         i => i.ArmourInfo?.Armour ?? 0),
         Num ("Evasion",      "Evasion",        i => i.ArmourInfo?.Evasion ?? 0),
@@ -62,6 +63,7 @@ public static class FieldCatalog
         // --- flags ---
         Bool("Identified",  "Identified",     i => i.IsIdentified),
         Bool("Corrupted",   "Corrupted",      i => i.IsCorrupted),
+        Bool("Fractured",   "Fractured",      i => TargetEvaluator.FracturedCount(i) > 0),
         Bool("Mirrored",    "Mirrored",       i => i.IsMirrored),
     };
 
