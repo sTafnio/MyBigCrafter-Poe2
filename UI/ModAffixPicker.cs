@@ -11,13 +11,13 @@ namespace MyBigCrafter.UI;
 public enum PickMode { Explicit, Implicit }
 
 /// <summary>A mod chosen in the picker: the family, a tier bound (0 = any), the section's affix, and the
-/// explicit section it came from ("" regular / "desecrated").</summary>
+/// explicit section it came from ("" regular / "desecrated" / a SpecialPools tag).</summary>
 public readonly record struct PickResult(ModFamily Family, int Tier, string Affix, string Section);
 
 /// <summary>
 /// A reusable "pick one mod" window over PoeModDataLib families. Explicit mode is a poedb-style two-column
-/// layout (Prefixes left, Suffixes right) with collapsing sub-sections - Regular, then Desecrated (PoE2's
-/// abyssal pool) - all scoped to the selected bases. Implicit mode shows the bases' implicits as a single list.
+/// layout (Prefixes left, Suffixes right) with collapsing sub-sections - Regular, Desecrated (PoE2's
+/// abyssal pool), then the special pools the base can have (Chronomancy, Marksman, ...) - all scoped to the selected bases. Implicit mode shows the bases' implicits as a single list.
 /// </summary>
 public static class ModAffixPicker
 {
@@ -130,6 +130,12 @@ public static class ModAffixPicker
         picked = CombinedHeaderRow(picked, "Desecrated", "desecrated",
             MakeSec("Desecrated", "Prefix_desecrated", ModFamilies.For(basePaths, "Prefix", ModFamilies.DesecratedSection), "Prefix", ModFamilies.DesecratedSection, domain, false, true),
             MakeSec("Desecrated", "Suffix_desecrated", ModFamilies.For(basePaths, "Suffix", ModFamilies.DesecratedSection), "Suffix", ModFamilies.DesecratedSection, domain, false, true), q, fo);
+
+        // Pools an item needs an extra tag for: Warping runes (Chronomancy, Marksman, ...) and the Genesis Tree.
+        foreach (var pool in SpecialPools.For(basePaths))
+            picked = CombinedHeaderRow(picked, pool.Display, pool.Tag,
+                MakeSec(pool.Display, "Prefix_" + pool.Tag, ModFamilies.For(basePaths, "Prefix", pool.Tag), "Prefix", pool.Tag, domain, false, true),
+                MakeSec(pool.Display, "Suffix_" + pool.Tag, ModFamilies.For(basePaths, "Suffix", pool.Tag), "Suffix", pool.Tag, domain, false, true), q, fo);
 
         return picked;
     }

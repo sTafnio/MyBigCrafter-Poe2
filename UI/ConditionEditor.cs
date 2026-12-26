@@ -435,6 +435,7 @@ public static class ConditionEditor
                 var m = c.Mod;
                 string pfx;
                 if (m != null && string.Equals(m.Section, ModFamilies.DesecratedSection, StringComparison.OrdinalIgnoreCase)) pfx = "desecrated ";
+                else if (m != null && SpecialPools.Find(m.Section) is { } pool) pfx = pool.Label + " ";
                 else pfx = m?.Category switch
                 {
                     ModCategory.Implicit => "implicit ",

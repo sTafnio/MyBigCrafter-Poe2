@@ -31,8 +31,8 @@ public static class ModFamilies
         _ => null,
     };
 
-    /// <summary>Eligible families across the selection's bases for a crafter affix in one section (regular or
-    /// desecrated): the union of every base's per-base pool, tier ladders merged.</summary>
+    /// <summary>Eligible families across the selection's bases for a crafter affix in one section (regular,
+    /// desecrated or a <see cref="SpecialPools"/> tag): the union of every base's per-base pool, tier ladders merged.</summary>
     public static IReadOnlyList<ModFamily> For(IReadOnlyList<string> basePaths, string affix, string section = RegularSection)
     {
         if (basePaths == null || basePaths.Count == 0) return Array.Empty<ModFamily>();
@@ -50,7 +50,10 @@ public static class ModFamilies
         var key = basePath + "|" + gen + "|" + (section ?? "");
         if (SingleCache.TryGetValue(key, out var cached)) return cached;
 
-        var families = WithMapDisplay(PoeModData.Instance.ModFamiliesFor(basePath, gen, EmptyToNull(section)));
+        var pool = SpecialPools.Find(section);
+        var families = pool != null
+            ? GroupToFamilies(SpecialPools.ModsOn(pool, basePath, gen))
+            : WithMapDisplay(PoeModData.Instance.ModFamiliesFor(basePath, gen, EmptyToNull(section)));
         if (PoeModData.Instance.IsReady) SingleCache[key] = families;
         return families;
     }
@@ -183,7 +186,9 @@ public static class ModFamilies
     private static List<ModFamily> GroupToFamilies(IReadOnlyList<ModInfo> mods) =>
         mods.Where(m => m != null).GroupBy(FamilyKey).Select(g =>
         {
-            var ordered = g.OrderByDescending(m => m.RequiredLevel).ToList();
+            // Same (level, text) dedup as the library's ladders, so tier numbers agree everywhere.
+            var ordered = g.OrderByDescending(m => m.RequiredLevel)
+                .GroupBy(m => (m.RequiredLevel, m.Text ?? "")).Select(x => x.First()).ToList();
             var tiers = ordered.Select((m, i) =>
                 new ModTierRow(i + 1, m.Id, m.Name, m.RequiredLevel, 0, 0, m.Text)).ToList();
             return new ModFamily(ordered[0].Groups.Count > 0 ? ordered[0].Groups[0] : "", Strip(ordered[0].Text), tiers);
@@ -235,6 +240,23 @@ public static class ModFamilies
     /// <summary>Tier (1 = best) of a live item's mod within its family on a base, ranked inside the mod's own
     /// domain pool by the library. Null = the mod has no tier ladder here.</summary>
     public static int? TierOn(string basePath, string modId) => PoeModData.Instance.TierOf(basePath, modId)?.Tier;
+
+    /// <summary>Tier (1 = best) of a mod within its ladder in a <see cref="SpecialPools"/> section on a base. Null =
+    /// the mod doesn't belong to that pool here.</summary>
+    public static int? TierInPool(string basePath, string modId, string affix, string section)
+    {
+        var mod = PoeModData.Instance.GetMod(modId);
+        if (mod == null) return null;
+        var key = FamilyKey(mod);
+        foreach (var f in ForSingle(basePath, affix, section))
+        {
+            if (f.Group + "|" + StatSig(f) != key) continue;
+            foreach (var t in f.Tiers)
+                if (t.ModId == modId || (t.RequiredLevel == mod.RequiredLevel && (t.Text ?? "") == (mod.Text ?? "")))
+                    return t.Tier;
+        }
+        return null;
+    }
 
     // --- value sliders (condition editor) ---
 

@@ -26,8 +26,8 @@ public sealed class ModRequirement
     public int Tier { get; set; }                   // 0 = any tier; else require tier <= Tier
 
     /// <summary>Which explicit pool the mod comes from: "" for the base's regular pool, or
-    /// <see cref="ModFamilies.DesecratedSection"/> for PoE2's abyssal (desecrated) pool. Desecrated mods land in
-    /// ExplicitMods like any other, so Category stays Explicit - this pins the ladder the mod must belong to.</summary>
+    /// <see cref="ModFamilies.DesecratedSection"/> for PoE2's abyssal (desecrated) pool, or a
+    /// <see cref="SpecialPools"/> tag ("chronomancy", "marksman", ...). All of them land in ExplicitMods like any other, so Category stays Explicit - this pins the ladder the mod must belong to.</summary>
     public string Section { get; set; } = "";
 
     /// <summary>Per-value minimum bounds aligned to the ladder's stat order - hybrid mods roll several

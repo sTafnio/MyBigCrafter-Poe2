@@ -126,7 +126,15 @@ public static class TargetEvaluator
 
         // The regular and desecrated pools share groups and stats but are separate ladders - a requirement
         // from one section must match a mod of that section.
-        if (req.Category is ModCategory.Explicit or ModCategory.Fractured)
+        var special = req.Category is ModCategory.Explicit or ModCategory.Fractured ? SpecialPools.Find(req.Section) : null;
+        int? poolTier = null;
+        if (special != null)
+        {
+            // Also proves membership: these ladders often share group + stats with a regular one.
+            poolTier = ModFamilies.TierInPool(basePath, key, req.AffixType, req.Section);
+            if (poolTier == null) return false;
+        }
+        else if (req.Category is ModCategory.Explicit or ModCategory.Fractured)
         {
             var desecrated = string.Equals(cls.Domain, ModFamilies.DesecratedSection, StringComparison.OrdinalIgnoreCase);
             var wantDesecrated = string.Equals(req.Section, ModFamilies.DesecratedSection, StringComparison.OrdinalIgnoreCase);
@@ -135,7 +143,7 @@ public static class TargetEvaluator
 
         if (req.Tier > 0)
         {
-            var tier = ModFamilies.TierOn(basePath, key);
+            var tier = special != null ? poolTier : ModFamilies.TierOn(basePath, key);
             if (tier == null || tier > req.Tier) return false;   // not at the required tier (or better)
         }
 
